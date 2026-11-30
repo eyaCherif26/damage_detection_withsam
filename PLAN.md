@@ -1,3 +1,15 @@
+# 2026-11-30: zero-shot VLM pipeline study (feasibility, no training) - A in MVP_clean, B here
+Idea (user): caption -> Qwen3-VL box + interior points -> SAM mask. Feasibility: boxes/points derivable for free from
+the COCO polygons (training later possible); weak for thin cracks / amorphous "stuff", errors compound, slow per tile;
+caption stage replaced by per-class questions. Decisions: test A (segmenter proposes, Qwen3-VL verifies; in
+MVP_clean, standalone new files) and B (this project), zero-shot, SAM 3 as mask model.
+- B: new `qwen_seg/grounding.py` (per-class prompt from configs/qwen3vl/bridge_damage_definitions.txt, JSON box/point
+  parsing incl. truncated answers, Qwen3-VL relative 0-1000 coords -> pixels, QwenGrounder) and
+  `scripts/qwen_sam3_grounding.py` (per image folder of MVP_clean outputs: Qwen per class -> boxes/points -> SAM 3
+  model.predict_inst (box_points | box | points) -> per-class union -> `<image>/qwen_sam3/predictions.coco.json`,
+  qwen_answers.json (cache, --reuse_qwen), overlay.jpg, info). Reuses sam3_postprocess.py helpers unchanged.
+  Tests: tests/test_qwen_grounding.py. Env sam3_lora_env (transformers 5.23), run from SAM3_LoRA root, remote 24 GB.
+- Score A and B with scripts/score_predictions.py next to "base" (SegFormer) on the same images.
 # 2026-11-24: Qwen3-VL-8B vision encoder as a semantic-segmentation backbone (MVP_clean used as a library)
 Decisions: only the vision tower (27 layers, 1152 ch, 16-px patches; mean/std 0.5) + fpn_upernet_lite decoder +
 LoRA; code in VLM_test, MVP_clean unchanged (path = --mvp_clean_dir, the project has another name on the remote);
