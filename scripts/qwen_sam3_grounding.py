@@ -9,6 +9,7 @@ same ground truth and next to the SegFormer prediction ("base").
 
 Run from the SAM3_LoRA repo root (sam3 import + bpe path), env sam3_lora_env:
     python ../scripts/qwen_sam3_grounding.py --pred_root <mvp outputs> --images_dir <images>
+    python ../scripts/qwen_sam3_grounding.py --out_root <new results folder> --images_dir <images>   # standalone
 Writes <image folder>/<--output_name, default qwen_sam3>/: predictions.coco.json (RLE), qwen_answers.json (raw
 answers, reused with --reuse_qwen to re-run only SAM 3), qwen_sam3_info.json, overlay.jpg (masks, boxes, points).
 Score: python ../scripts/score_predictions.py ... --variants base qwen_sam3=qwen_sam3/predictions.coco.json
@@ -29,7 +30,9 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # VLM_test root (qwen_seg)
 from qwen_seg.grounding import QwenGrounder, build_grounding_prompt, parse_grounding, to_pixels  # noqa: E402
-from sam3_postprocess import export_coco, load_image, load_mvp_outputs, overlay  # noqa: E402
+from sam3_postprocess import export_coco, load_image, overlay  # noqa: E402
+
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}
 
 DEFAULT_DEFINITIONS = Path(__file__).resolve().parent.parent / "configs" / "qwen3vl" / "bridge_damage_definitions.txt"
 COLORS = {"Cracks": [255, 0, 0], "Wetspot": [0, 128, 255], "Spalling": [255, 160, 0], "Rust": [160, 60, 0],
@@ -83,7 +86,11 @@ def draw_prompts(img: np.ndarray, boxes: dict) -> np.ndarray:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--pred_root", required=True, type=Path, help="folder with one MVP_clean output folder per image")
+    src = p.add_mutually_exclusive_group(required=True)
+    src.add_argument("--pred_root", type=Path, help="folder with one MVP_clean output folder per image (run_info.json)")
+    src.add_argument("--out_root", type=Path,
+                     help="standalone mode (no MVP_clean outputs needed): every image in --images_dir gets a folder "
+                          "<out_root>/<image name>/ with a minimal run_info.json; results go there")
     p.add_argument("--images_dir", required=True, type=Path, help="folder with the original images")
     p.add_argument("--definitions", type=Path, default=DEFAULT_DEFINITIONS)
     p.add_argument("--classes", nargs="+", default=None,
@@ -103,6 +110,19 @@ def main() -> None:
     p.add_argument("--max_images", type=int, default=None)
     p.add_argument("--overwrite", action="store_true")
     args = p.parse_args()
+
+    if args.out_root is not None:  # standalone: create one folder + minimal run_info.json per image
+        classes = args.classes or list(COLORS)
+        for img_path in sorted(args.images_dir.iterdir()):
+            if img_path.suffix.lower() not in IMAGE_EXTS:
+                continue
+            d = args.out_root / img_path.stem
+            d.mkdir(parents=True, exist_ok=True)
+            if not (d / "run_info.json").exists():
+                (d / "run_info.json").write_text(json.dumps(
+                    {"image": str(img_path.resolve()), "thresholds": {c: 0.5 for c in classes},
+                     "note": "standalone qwen_sam3_grounding folder (no MVP_clean prediction here)"}, indent=2))
+        args.pred_root = args.out_root
 
     dirs = sorted(d for d in args.pred_root.iterdir() if (d / "run_info.json").exists())
     if not args.overwrite:
@@ -125,7 +145,8 @@ def main() -> None:
 
     for k, d in enumerate(dirs, start=1):
         t0 = time.time()
-        info, run_classes, _, _ = load_mvp_outputs(d)
+        info = json.loads((d / "run_info.json").read_text())  # only image + class names are used
+        run_classes = list(info["thresholds"])
         classes = args.classes or run_classes
         img = load_image(info, args.images_dir)
         h, w = img.shape[:2]
